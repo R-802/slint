@@ -530,6 +530,25 @@ pub struct ItemIndexTables {
     >,
     action_fn: Option<unsafe extern "C" fn(*const u8, u32, &AccessibilityAction) -> bool>,
     sub_components: Slice<'static, SubComponentTableEntry>,
+    /// Optional override for locating a nested sub-component instance. When
+    /// set, a [`SubComponentTableEntry`]'s `offset` is passed to this function
+    /// as an opaque token instead of being added to the instance pointer, so a
+    /// producer whose sub-components are not embedded at fixed offsets (they
+    /// sit behind a `Box`/`Rc`, say) can resolve them its own way.
+    sub_instance_fn: Option<unsafe extern "C" fn(*const u8, usize) -> *const u8>,
+}
+
+impl ItemIndexTables {
+    /// The instance of the sub-component `entry` describes.
+    ///
+    /// Safety: `inst` must point at the component these tables were built for.
+    #[allow(unsafe_code)]
+    unsafe fn sub_instance(&self, inst: *const u8, offset: usize) -> *const u8 {
+        match self.sub_instance_fn {
+            Some(f) => unsafe { f(inst, offset) },
+            None => unsafe { erased::sub_instance(inst, offset) },
+        }
+    }
 }
 
 /// [`ItemIndexTables`] together with the component type they were built for.
@@ -644,6 +663,7 @@ impl<Base> TypedItemIndexTables<Base> {
                     unsafe extern "C" fn(*const u8, u32, &AccessibilityAction) -> bool
                 ),
                 sub_components: Slice::from_slice(sub_components),
+                sub_instance_fn: None,
             },
             _marker: core::marker::PhantomData,
         }
@@ -762,7 +782,7 @@ unsafe fn erased_item_geometry(
         }
         match tables.lookup_sub_component(index, false) {
             Some((entry, local_index)) => {
-                inst = unsafe { erased::sub_instance(inst, entry.offset) };
+                inst = unsafe { tables.sub_instance(inst, entry.offset) };
                 tables = entry.tables;
                 index = local_index;
             }
@@ -792,7 +812,7 @@ unsafe fn erased_accessible_role(
         }
         match tables.lookup_sub_component(index, true) {
             Some((entry, local_index)) => {
-                inst = unsafe { erased::sub_instance(inst, entry.offset) };
+                inst = unsafe { tables.sub_instance(inst, entry.offset) };
                 tables = entry.tables;
                 index = local_index;
             }
@@ -823,7 +843,7 @@ unsafe fn erased_accessible_string_property(
         }
         match tables.lookup_sub_component(index, true) {
             Some((entry, local_index)) => {
-                inst = unsafe { erased::sub_instance(inst, entry.offset) };
+                inst = unsafe { tables.sub_instance(inst, entry.offset) };
                 tables = entry.tables;
                 index = local_index;
             }
@@ -848,7 +868,7 @@ unsafe fn erased_accessibility_action(
         }
         match tables.lookup_sub_component(index, true) {
             Some((entry, local_index)) => {
-                inst = unsafe { erased::sub_instance(inst, entry.offset) };
+                inst = unsafe { tables.sub_instance(inst, entry.offset) };
                 tables = entry.tables;
                 index = local_index;
             }
@@ -1288,6 +1308,21 @@ pub struct ItemTreeDescriptor {
     has_debug_info: bool,
     drop_in_place: unsafe extern "C" fn(*mut u8),
     layout: vtable::Layout,
+    /// Optional override for [`ItemTree::get_item_ref`]. When set, `item_array`
+    /// is not consulted: a producer whose items are not at fixed offsets within
+    /// the instance answers the query itself.
+    item_ref_fn: Option<unsafe extern "C" fn(*const u8, u32) -> ItemRefParts>,
+}
+
+/// One item as a raw (vtable, instance) pair — what
+/// [`ItemTreeDescriptor::item_ref_fn`] returns, since `VRef` has a lifetime
+/// that cannot cross the FFI boundary.
+#[repr(C)]
+pub struct ItemRefParts {
+    /// The item's vtable.
+    pub vtable: *const ItemVTable,
+    /// The item within its component instance.
+    pub ptr: *const u8,
 }
 
 /// [`ItemTreeDescriptor`] together with the component type it describes.
@@ -1381,6 +1416,7 @@ impl<Base> TypedItemTreeDescriptor<Base> {
                     size: core::mem::size_of::<Base>(),
                     align: core::mem::align_of::<Base>(),
                 },
+                item_ref_fn: None,
             },
             _marker: core::marker::PhantomData,
         }
@@ -1451,6 +1487,16 @@ pub mod compiled {
         index: u32,
     ) -> Pin<ItemRef<'a>> {
         let (d, inst) = parts(&vref);
+        if let Some(f) = d.item_ref_fn {
+            let parts = unsafe { f(inst, index) };
+            // Safety: the producer returns a live item of `inst`, which outlives 'a.
+            return unsafe {
+                Pin::new_unchecked(vtable::VRef::from_raw(
+                    core::ptr::NonNull::new_unchecked(parts.vtable as *mut ItemVTable),
+                    core::ptr::NonNull::new_unchecked(parts.ptr as *mut u8),
+                ))
+            };
+        }
         let base = unsafe { erased::as_pin::<u8>(inst) };
         super::get_item_ref(base, d.item_tree.as_slice(), d.item_array.as_slice(), index)
     }
@@ -4563,5 +4609,106 @@ mod tests {
         fn window_adapter(&self) -> Option<std::rc::Rc<dyn crate::window::WindowAdapter>> {
             unimplemented!("Not required in this test");
         }
+    }
+}
+
+#[cfg(test)]
+mod dynamic_sub_component_tests {
+    use super::*;
+
+    /// A sub-component instance that is *not* embedded in its parent at a
+    /// fixed offset — the shape a producer that builds instances at runtime
+    /// has, as opposed to the compiler's inline sub-component fields.
+    struct Child {
+        role: AccessibleRole,
+    }
+
+    struct Parent {
+        /// Sits where offset arithmetic would look (offset 0), so the test can
+        /// tell the two resolution paths apart instead of reading garbage.
+        decoy: Child,
+        /// Where the real child lives.
+        child: alloc::boxed::Box<Child>,
+    }
+
+    static RESOLVER_CALLS: core::sync::atomic::AtomicUsize =
+        core::sync::atomic::AtomicUsize::new(0);
+
+    /// Resolves the sub-component the way a dynamic producer would: the
+    /// entry's `offset` is an opaque token, not a byte offset.
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn resolve_sub(inst: *const u8, token: usize) -> *const u8 {
+        assert_eq!(token, 0, "the entry's offset is a token here, not an offset");
+        RESOLVER_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let parent = unsafe { &*(inst as *const Parent) };
+        (&*parent.child as *const Child).cast()
+    }
+
+    /// The child answers the role from its own instance, so the test fails
+    /// (rather than reading uninitialized memory) if the wrong instance
+    /// pointer arrives.
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn child_role(inst: *const u8, index: u32, out: &mut AccessibleRole) -> bool {
+        if index != 0 {
+            return false;
+        }
+        *out = unsafe { &*(inst as *const Child) }.role;
+        true
+    }
+
+    static CHILD_TABLES: ItemIndexTables = ItemIndexTables {
+        roles: Slice::from_slice(&[]),
+        supported_actions: Slice::from_slice(&[]),
+        element_infos: Slice::from_slice(&[]),
+        string_properties: Slice::from_slice(&[]),
+        geometries: Slice::from_slice(&[]),
+        geometry_fn: None,
+        role_fn: Some(child_role),
+        string_property_fn: None,
+        action_fn: None,
+        sub_components: Slice::from_slice(&[]),
+        sub_instance_fn: None,
+    };
+
+    static PARENT_SUB_COMPONENTS: [SubComponentTableEntry; 1] = [SubComponentTableEntry {
+        offset: 0,
+        tables: &CHILD_TABLES,
+        tree_index: 1,
+        children_begin: 1,
+        children_end: 0,
+    }];
+
+    static PARENT_TABLES: ItemIndexTables = ItemIndexTables {
+        roles: Slice::from_slice(&[]),
+        supported_actions: Slice::from_slice(&[]),
+        element_infos: Slice::from_slice(&[]),
+        string_properties: Slice::from_slice(&[]),
+        geometries: Slice::from_slice(&[]),
+        geometry_fn: None,
+        role_fn: None,
+        string_property_fn: None,
+        action_fn: None,
+        sub_components: Slice::from_slice(&PARENT_SUB_COMPONENTS),
+        sub_instance_fn: Some(resolve_sub),
+    };
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn sub_instance_hook_resolves_child_that_has_no_fixed_offset() {
+        let parent = Parent {
+            decoy: Child { role: AccessibleRole::Text },
+            child: alloc::boxed::Box::new(Child { role: AccessibleRole::Button }),
+        };
+        let before = RESOLVER_CALLS.load(core::sync::atomic::Ordering::Relaxed);
+
+        // Index 1 is the sub-component's root item, so the walk descends.
+        let role = unsafe {
+            erased_accessible_role(&PARENT_TABLES, &parent as *const Parent as *const u8, 1)
+        };
+
+        // Button comes from the boxed child; Text would mean the walk had
+        // added the entry's offset to the parent pointer and found the decoy.
+        assert_eq!(role, AccessibleRole::Button);
+        assert_eq!(RESOLVER_CALLS.load(core::sync::atomic::Ordering::Relaxed), before + 1);
     }
 }

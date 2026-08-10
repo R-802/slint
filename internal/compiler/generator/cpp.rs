@@ -1893,7 +1893,7 @@ fn generate_item_tree(
         ty: "constinit const slint::private_api::ItemTreeDescriptor".into(),
         name: format_smolstr!("{}::item_tree_descriptor", item_tree_class_name),
         init: Some(format!(
-            "{{ {{ const_cast<slint::private_api::ItemTreeNode*>({item_tree_class_name}::item_tree_array), {} }},                {{ const_cast<slint::private_api::ItemArrayEntry*>({item_tree_class_name}::item_array_entries), {} }},                &{item_tree_class_name}::item_index_tables, {item_tree_class_name}::repeater_spans_slice,                &{item_tree_class_name}::origin_fn, &{item_tree_class_name}::subtree_index_fn,                &{item_tree_class_name}::layout_info_fn, {parent_node_descriptor_entry},                {window_adapter_descriptor_entry}, {}, &{item_tree_class_name}::drop_in_place_fn,                {{ sizeof({item_tree_class_name}), alignof({item_tree_class_name}) }} }}",
+            "{{ {{ const_cast<slint::private_api::ItemTreeNode*>({item_tree_class_name}::item_tree_array), {} }},                {{ const_cast<slint::private_api::ItemArrayEntry*>({item_tree_class_name}::item_array_entries), {} }},                &{item_tree_class_name}::item_index_tables, {item_tree_class_name}::repeater_spans_slice,                &{item_tree_class_name}::origin_fn, &{item_tree_class_name}::subtree_index_fn,                &{item_tree_class_name}::layout_info_fn, {parent_node_descriptor_entry},                {window_adapter_descriptor_entry}, {}, &{item_tree_class_name}::drop_in_place_fn,                {{ sizeof({item_tree_class_name}), alignof({item_tree_class_name}) }}, nullptr }}",
             item_tree_array.len(),
             item_array.len(),
             root.has_debug_info
@@ -2818,7 +2818,7 @@ fn generate_sub_component(
         ty: "constinit const slint::private_api::ItemIndexTables".into(),
         name: format_smolstr!("{compo_ident}::item_index_tables"),
         init: Some(format!(
-            "{{ {roles_slice}, {actions_slice}, {element_infos_slice}, {strings_slice}, {geometry_slice}, {}, {}, {}, {}, {sub_components_slice} }}",
+            "{{ {roles_slice}, {actions_slice}, {element_infos_slice}, {strings_slice}, {geometry_slice}, {}, {}, {}, {}, {sub_components_slice}, nullptr }}",
             if has_geometry { format!("&{compo_ident}::item_geometry_fallback") } else { "nullptr".into() },
             if has_roles { format!("&{compo_ident}::accessible_role_fallback") } else { "nullptr".into() },
             if has_strings { format!("&{compo_ident}::accessible_string_property_fallback") } else { "nullptr".into() },
