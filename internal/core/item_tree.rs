@@ -538,7 +538,79 @@ pub struct ItemIndexTables {
     sub_instance_fn: Option<unsafe extern "C" fn(*const u8, usize) -> *const u8>,
 }
 
+/// Erase a borrow into `'static` for storage in a descriptor.
+///
+/// # Safety
+///
+/// The caller keeps the data alive for as long as the descriptor is reachable.
+#[allow(unsafe_code)]
+unsafe fn erase_lifetime<T>(s: &[T]) -> &'static [T] {
+    unsafe { core::mem::transmute::<&[T], &'static [T]>(s) }
+}
+
+/// The parts of an [`ItemIndexTables`] a producer that describes its instances
+/// at runtime supplies. The borrows document what must stay alive; they are
+/// erased when stored, which is what [`ItemIndexTables::new_dynamic`] is unsafe
+/// for.
+#[derive(Default)]
+pub struct DynamicItemIndexTables<'a> {
+    /// Items whose accessible role is a constant.
+    pub roles: &'a [AccessibleRoleEntry],
+    /// Items whose supported actions are a constant.
+    pub supported_actions: &'a [SupportedAccessibilityActionsEntry],
+    /// Items whose element infos are a constant.
+    pub element_infos: &'a [ElementInfosEntry],
+    /// Items whose accessible string properties are constants.
+    pub string_properties: &'a [AccessibleStringPropertyEntry],
+    /// Items whose geometry is resolvable from the tables.
+    pub geometries: &'a [GeometryTableEntry],
+    /// Answers geometry the tables do not cover.
+    pub geometry_fn: Option<unsafe extern "C" fn(*const u8, u32, &mut LogicalRect) -> bool>,
+    /// Answers roles the tables do not cover.
+    pub role_fn: Option<unsafe extern "C" fn(*const u8, u32, &mut AccessibleRole) -> bool>,
+    /// Answers string properties the tables do not cover.
+    pub string_property_fn: Option<
+        unsafe extern "C" fn(*const u8, u32, AccessibleStringProperty, &mut SharedString) -> bool,
+    >,
+    /// Performs actions the tables do not cover.
+    pub action_fn: Option<unsafe extern "C" fn(*const u8, u32, &AccessibilityAction) -> bool>,
+    /// Nested sub-components, if the producer routes through them at all.
+    pub sub_components: &'a [SubComponentTableEntry],
+    /// Resolves a nested instance; see [`ItemIndexTables::sub_instance`].
+    pub sub_instance_fn: Option<unsafe extern "C" fn(*const u8, usize) -> *const u8>,
+}
+
 impl ItemIndexTables {
+    /// Tables for a producer that lays out its instances at runtime, rather
+    /// than as a struct the compiler emits: everything it cannot express as a
+    /// table it answers through the fallback functions.
+    ///
+    /// # Safety
+    ///
+    /// Every slice in `parts` must outlive all instances these tables describe,
+    /// and the functions must accept an instance pointer of the producer's own
+    /// type. Owning the storage through the instances discharges the first.
+    #[allow(unsafe_code)]
+    pub unsafe fn new_dynamic(parts: DynamicItemIndexTables<'_>) -> Self {
+        Self {
+            roles: Slice::from_slice(unsafe { erase_lifetime(parts.roles) }),
+            supported_actions: Slice::from_slice(unsafe {
+                erase_lifetime(parts.supported_actions)
+            }),
+            element_infos: Slice::from_slice(unsafe { erase_lifetime(parts.element_infos) }),
+            string_properties: Slice::from_slice(unsafe {
+                erase_lifetime(parts.string_properties)
+            }),
+            geometries: Slice::from_slice(unsafe { erase_lifetime(parts.geometries) }),
+            geometry_fn: parts.geometry_fn,
+            role_fn: parts.role_fn,
+            string_property_fn: parts.string_property_fn,
+            action_fn: parts.action_fn,
+            sub_components: Slice::from_slice(unsafe { erase_lifetime(parts.sub_components) }),
+            sub_instance_fn: parts.sub_instance_fn,
+        }
+    }
+
     /// The instance of the sub-component `entry` describes.
     ///
     /// Safety: `inst` must point at the component these tables were built for.
@@ -1314,6 +1386,72 @@ pub struct ItemTreeDescriptor {
     item_ref_fn: Option<unsafe extern "C" fn(*const u8, u32) -> ItemRefParts>,
 }
 
+/// The parts of an [`ItemTreeDescriptor`] a producer that describes its
+/// instances at runtime supplies. As with [`DynamicItemIndexTables`], the
+/// borrows document what must stay alive and are erased when stored.
+pub struct DynamicItemTreeDescriptor<'a> {
+    /// The component's item tree nodes. Identical for every instance of the
+    /// component, so a runtime producer builds it once per component, not per
+    /// instance.
+    pub item_tree: &'a [ItemTreeNode],
+    /// Items at fixed offsets in the instance; empty when `item_ref_fn` answers.
+    pub item_array: &'a [vtable::VOffset<u8, ItemVTable, vtable::AllowPin>],
+    /// Per-item-index query tables.
+    pub tables: &'a ItemIndexTables,
+    /// Repeater spans; entries may carry tokens instead of offsets.
+    pub repeaters: &'a [RepeaterSpan],
+    /// Writes a weak reference to the ItemTreeRc owning the instance.
+    pub origin: unsafe extern "C" fn(*const u8, &mut ItemTreeWeak),
+    /// The instance's index within its repeater, if any.
+    pub subtree_index: unsafe extern "C" fn(*const u8) -> usize,
+    /// The instance's layout info for one orientation.
+    pub layout_info: unsafe extern "C" fn(*const u8, Orientation) -> LayoutInfo,
+    /// The item the instance is embedded under, if any.
+    pub parent_node: Option<unsafe extern "C" fn(*const u8, &mut ItemWeak)>,
+    /// The window the instance belongs to, if it can name one.
+    pub window_adapter: Option<unsafe extern "C" fn(*const u8, bool, &mut Option<WindowAdapterRc>)>,
+    /// Whether the item tree carries element debug info.
+    pub has_debug_info: bool,
+    /// Drops the instance in place.
+    pub drop_in_place: unsafe extern "C" fn(*mut u8),
+    /// The instance's size and alignment.
+    pub layout: vtable::Layout,
+    /// Resolves an item; see [`ItemTreeDescriptor::item_ref_fn`].
+    pub item_ref_fn: Option<unsafe extern "C" fn(*const u8, u32) -> ItemRefParts>,
+}
+
+impl ItemTreeDescriptor {
+    /// A description built at runtime rather than emitted as a `static` by the
+    /// compiler — for a producer that compiles item trees while the program
+    /// runs and owns their descriptions itself.
+    ///
+    /// # Safety
+    ///
+    /// Everything borrowed in `parts`, including the tables, must outlive all
+    /// instances described; the functions must accept an instance pointer of
+    /// the producer's type; and `layout` must be that instance's real layout,
+    /// since it is what deallocates.
+    #[allow(unsafe_code)]
+    pub unsafe fn new_dynamic(parts: DynamicItemTreeDescriptor<'_>) -> Self {
+        Self {
+            item_tree: Slice::from_slice(unsafe { erase_lifetime(parts.item_tree) }),
+            item_array: Slice::from_slice(unsafe { erase_lifetime(parts.item_array) }),
+            // Safety: same obligation as the slices.
+            tables: unsafe { &*(parts.tables as *const ItemIndexTables) },
+            repeaters: Slice::from_slice(unsafe { erase_lifetime(parts.repeaters) }),
+            origin: parts.origin,
+            subtree_index: parts.subtree_index,
+            layout_info: parts.layout_info,
+            parent_node: parts.parent_node,
+            window_adapter: parts.window_adapter,
+            has_debug_info: parts.has_debug_info,
+            drop_in_place: parts.drop_in_place,
+            layout: parts.layout,
+            item_ref_fn: parts.item_ref_fn,
+        }
+    }
+}
+
 /// One item as a raw (vtable, instance) pair — what
 /// [`ItemTreeDescriptor::item_ref_fn`] returns, since `VRef` has a lifetime
 /// that cannot cross the FFI boundary.
@@ -1699,6 +1837,44 @@ pub mod compiled {
     }
 }
 
+/// The vtable every compiled item tree uses: the entries are the shared
+/// implementations in [`compiled`], identical for all of them, and only the
+/// descriptor distinguishes one component from the next.
+impl ItemTreeVTable {
+    /// A vtable serving `descriptor` through the shared entry points.
+    ///
+    /// # Safety
+    ///
+    /// `descriptor` must outlive this vtable and every instance using it.
+    #[allow(unsafe_code)]
+    pub const unsafe fn new_compiled(descriptor: *const ItemTreeDescriptor) -> Self {
+        Self {
+            visit_children_item: compiled::slint_compiled_item_tree_visit_children_item,
+            get_item_ref: compiled::slint_compiled_item_tree_get_item_ref,
+            get_subtree_range: compiled::slint_compiled_item_tree_get_subtree_range,
+            get_subtree: compiled::slint_compiled_item_tree_get_subtree,
+            get_item_tree: compiled::slint_compiled_item_tree_get_item_tree,
+            parent_node: compiled::slint_compiled_item_tree_parent_node,
+            embed_component: compiled::slint_compiled_item_tree_embed_component,
+            subtree_index: compiled::slint_compiled_item_tree_subtree_index,
+            layout_info: compiled::slint_compiled_item_tree_layout_info,
+            ensure_instantiated: compiled::slint_compiled_item_tree_ensure_instantiated,
+            item_geometry: compiled::slint_compiled_item_tree_item_geometry,
+            accessible_role: compiled::slint_compiled_item_tree_accessible_role,
+            accessible_string_property:
+                compiled::slint_compiled_item_tree_accessible_string_property,
+            accessibility_action: compiled::slint_compiled_item_tree_accessibility_action,
+            supported_accessibility_actions:
+                compiled::slint_compiled_item_tree_supported_accessibility_actions,
+            item_element_infos: compiled::slint_compiled_item_tree_item_element_infos,
+            window_adapter: compiled::slint_compiled_item_tree_window_adapter,
+            drop_in_place: compiled::slint_compiled_item_tree_drop_in_place,
+            dealloc: compiled::slint_compiled_item_tree_dealloc,
+            descriptor,
+        }
+    }
+}
+
 /// Emit the static vtable of a compiled component: an [`ItemTreeVTable`] whose
 /// entries are the shared functions from the [`compiled`] module and whose
 /// `descriptor` is the component's `ITEM_TREE_DESCRIPTOR`, plus an
@@ -1706,29 +1882,9 @@ pub mod compiled {
 #[macro_export]
 macro_rules! compiled_item_tree_vtable {
     (static $id:ident for $ty:ty) => {
-        static $id: $crate::item_tree::ItemTreeVTable =
-            $crate::item_tree::ItemTreeVTable {
-                visit_children_item: $crate::item_tree::compiled::slint_compiled_item_tree_visit_children_item,
-                get_item_ref: $crate::item_tree::compiled::slint_compiled_item_tree_get_item_ref,
-                get_subtree_range: $crate::item_tree::compiled::slint_compiled_item_tree_get_subtree_range,
-                get_subtree: $crate::item_tree::compiled::slint_compiled_item_tree_get_subtree,
-                get_item_tree: $crate::item_tree::compiled::slint_compiled_item_tree_get_item_tree,
-                parent_node: $crate::item_tree::compiled::slint_compiled_item_tree_parent_node,
-                embed_component: $crate::item_tree::compiled::slint_compiled_item_tree_embed_component,
-                subtree_index: $crate::item_tree::compiled::slint_compiled_item_tree_subtree_index,
-                layout_info: $crate::item_tree::compiled::slint_compiled_item_tree_layout_info,
-                ensure_instantiated: $crate::item_tree::compiled::slint_compiled_item_tree_ensure_instantiated,
-                item_geometry: $crate::item_tree::compiled::slint_compiled_item_tree_item_geometry,
-                accessible_role: $crate::item_tree::compiled::slint_compiled_item_tree_accessible_role,
-                accessible_string_property: $crate::item_tree::compiled::slint_compiled_item_tree_accessible_string_property,
-                accessibility_action: $crate::item_tree::compiled::slint_compiled_item_tree_accessibility_action,
-                supported_accessibility_actions: $crate::item_tree::compiled::slint_compiled_item_tree_supported_accessibility_actions,
-                item_element_infos: $crate::item_tree::compiled::slint_compiled_item_tree_item_element_infos,
-                window_adapter: $crate::item_tree::compiled::slint_compiled_item_tree_window_adapter,
-                drop_in_place: $crate::item_tree::compiled::slint_compiled_item_tree_drop_in_place,
-                dealloc: $crate::item_tree::compiled::slint_compiled_item_tree_dealloc,
-                descriptor: <$ty>::ITEM_TREE_DESCRIPTOR.erased(),
-            };
+        static $id: $crate::item_tree::ItemTreeVTable = unsafe {
+            $crate::item_tree::ItemTreeVTable::new_compiled(<$ty>::ITEM_TREE_DESCRIPTOR.erased())
+        };
         #[allow(unsafe_code)]
         unsafe impl $crate::vtable::HasStaticVTable<$crate::item_tree::ItemTreeVTable> for $ty {
             const STATIC_VTABLE: &'static $crate::item_tree::ItemTreeVTable = &$id;
