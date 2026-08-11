@@ -205,7 +205,7 @@ fn find_flat_indices_for_item(
     let cu = &instance.root_sub_component.compilation_unit;
     let root_ty = instance.root_sub_component.sub_component_idx;
     let mut out = Vec::new();
-    for (flat, entry) in instance.item_table.iter().enumerate() {
+    for (flat, entry) in instance.tables.item_table.iter().enumerate() {
         let Some((path, local_idx)) = entry.as_ref() else { continue };
         if *local_idx != target_local {
             continue;
