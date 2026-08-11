@@ -4892,6 +4892,8 @@ mod dynamic_sub_component_tests {
     struct Parent {
         /// Sits where offset arithmetic would look (offset 0), so the test can
         /// tell the two resolution paths apart instead of reading garbage.
+        /// Never read by name — being in the way is the whole job.
+        #[allow(dead_code)]
         decoy: Child,
         /// Where the real child lives.
         child: alloc::boxed::Box<Child>,
