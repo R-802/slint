@@ -1,0 +1,78 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+
+// TEMPORARY: drives the SLINT_SPIKE_BLUR spike, which blurs the backdrop of *every*
+// border rectangle. Uses no `backdrop-blur` property, so it compiles before the
+// compiler support lands. Delete together with the spike.
+//
+//   SLINT_SPIKE_BLUR=1 SLINT_BACKEND=winit-skia-opengl \
+//     cargo run -p slint-viewer --no-default-features \
+//     --features backend-winit,renderer-skia-opengl -- examples/backdrop-blur/spike.slint
+
+export component Spike inherits Window {
+    title: "Backdrop blur spike";
+    preferred-width: 900px;
+    preferred-height: 620px;
+
+    // The window background is drawn by draw_window_background, not draw_border_rectangle,
+    // so the spike leaves it alone: it is pure backdrop.
+    background: @linear-gradient(120deg, #ff4d6d 0%, #ffb84d 35%, #29d0c0 70%, #6a5cff 100%);
+
+    property <float> t: 0;
+    animate t {
+        duration: 5s;
+        iteration-count: -1;
+        direction: alternate;
+        easing: ease-in-out;
+    }
+    init => { t = 1; }
+
+    // moving high-contrast disc: motion under a STATIC panel must show in the blur
+    Rectangle {
+        width: 150px;
+        height: 150px;
+        border-radius: 75px;
+        background: #ffffff;
+        y: 70px;
+        x: 40px + root.t * (root.width - 230px);
+    }
+
+    // ---- panel A ----
+    Rectangle {
+        x: 80px; y: 120px; width: 340px; height: 210px;
+        background: #ffffff26;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: #ffffff40;
+        Text {
+            text: "Panel A";
+            color: white;
+            font-size: 18px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- panel B: overlaps A, must blur A's composited result ----
+    Rectangle {
+        x: 320px; y: 240px; width: 340px; height: 210px;
+        background: #00000033;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: #ffffff33;
+        Text {
+            text: "Panel B overlaps A";
+            color: white;
+            font-size: 18px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- square corners: isolates rounded-rect clipping bugs ----
+    Rectangle {
+        x: 700px; y: 120px; width: 150px; height: 95px;
+        background: #ffffff1a;
+        border-radius: 0px;
+    }
+}
