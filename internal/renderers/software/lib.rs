@@ -3397,6 +3397,7 @@ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilde
 
 impl<T: ProcessScene> i_slint_core::item_rendering::ItemRendererFeatures for SceneBuilder<'_, T> {
     const SUPPORTS_TRANSFORMATIONS: bool = false;
+    const SUPPORTS_BACKDROP_BLUR: bool = false;
 }
 
 #[cfg(feature = "systemfonts")]
