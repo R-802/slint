@@ -876,6 +876,55 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         }
     }
 
+    fn draw_backdrop_blur(
+        &mut self,
+        backdrop: Pin<&i_slint_core::items::BackdropBlur>,
+        _self_rc: &ItemRc,
+        size: LogicalSize,
+    ) {
+        let geometry = PhysicalRect::from(size * self.scale_factor);
+        if geometry.is_empty() {
+            return;
+        }
+
+        // Same radius -> sigma convention Slint uses for shadows.
+        let sigma = (backdrop.blur() * self.scale_factor).get() / 2.0;
+        if sigma < 0.25 {
+            return; // sub-pixel blur: a full layer round trip for no visible effect
+        }
+        let sigma = sigma.min(40.0); // beyond this the visual gain is nil, the cost is not
+
+        let reach = (3.0 * sigma).ceil();
+        let src = to_skia_rect(&geometry).with_outset((reach, reach));
+
+        let Some(filter) = skia_safe::image_filters::blur(
+            (sigma, sigma),
+            TileMode::Clamp,
+            None,
+            skia_safe::image_filters::CropRect::from(src),
+        ) else {
+            return;
+        };
+
+        let radius = backdrop.logical_border_radius() * self.scale_factor;
+        let rrect = to_skia_rrect(&geometry, &radius);
+
+        let rec = skia_safe::canvas::SaveLayerRec::default()
+            .bounds(&src) // never omit: without it the layer may be sized to the clip = whole window
+            .backdrop(&filter)
+            .backdrop_tile_mode(TileMode::Clamp); // never Decal: dark halo at the edges
+
+        let _guard = skia_safe::AutoCanvasRestore::guard(self.canvas, true);
+        // The clip MUST be set before save_layer: Skia composites a layer on restore using the
+        // clip that was in effect when the layer was saved. Clipping afterwards would leave the
+        // blurred backdrop bleeding over the whole layer bounds instead of the rounded rect.
+        self.canvas.clip_rrect(rrect, None, true);
+        self.canvas.save_layer(&rec);
+        // The layer now holds the blurred backdrop clipped to the rounded rect. The guard's
+        // restore composites it down. The sibling Rectangle's translucent fill and its children
+        // then draw on top in normal order.
+    }
+
     fn combine_clip(
         &mut self,
         rect: LogicalRect,
@@ -1237,6 +1286,7 @@ pub fn to_skia_rrect(rect: &PhysicalRect, radius: &PhysicalBorderRadius) -> skia
 
 impl ItemRendererFeatures for SkiaItemRenderer<'_> {
     const SUPPORTS_TRANSFORMATIONS: bool = true;
+    const SUPPORTS_BACKDROP_BLUR: bool = true;
 }
 
 pub fn to_skia_point(point: PhysicalPoint) -> skia_safe::Point {

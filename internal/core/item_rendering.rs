@@ -210,6 +210,8 @@ pub fn render_item_children(
                || item.as_ref().clips_children()
                // HACK, the geometry of the box shadow does not include the shadow, because when the shadow is the root for repeated elements it would translate the children
                || ItemRef::downcast_pin::<BoxShadow>(item).is_some()
+               // Same for the backdrop blur: its geometry does not include the blur reach
+               || ItemRef::downcast_pin::<BackdropBlur>(item).is_some()
                // Transform and Opacity should also be applied regardless if the item itself is clipped or not
                || ItemRef::downcast_pin::<Transform>(item).is_some()
                || ItemRef::downcast_pin::<Opacity>(item).is_some()
@@ -488,6 +490,15 @@ pub trait ItemRenderer {
         _self_rc: &ItemRc,
         _size: LogicalSize,
     );
+    /// Blur the already-composited content behind this item, clipped to its
+    /// rounded geometry. Renderers without backdrop support skip it.
+    fn draw_backdrop_blur(
+        &mut self,
+        _backdrop: Pin<&BackdropBlur>,
+        _self_rc: &ItemRc,
+        _size: LogicalSize,
+    ) {
+    }
     fn visit_opacity(
         &mut self,
         opacity_item: Pin<&Opacity>,
@@ -685,4 +696,6 @@ where
 pub trait ItemRendererFeatures {
     /// The renderer supports applying 2D transformations to items.
     const SUPPORTS_TRANSFORMATIONS: bool;
+    /// The renderer can blur content already composited behind an item.
+    const SUPPORTS_BACKDROP_BLUR: bool;
 }
