@@ -31,6 +31,10 @@ SLINT_BACKEND=winit-skia-opengl \
 … -- examples/backdrop-blur/nesting.slint
 ```
 
+`spike.slint` is the fixture that drove the throwaway `SLINT_SPIKE_BLUR` spike (a hard-coded blur in
+`draw_border_rectangle`) used to prove the Skia mechanism before any of this was built. It carries no
+`backdrop-blur` property, so it compiles against unpatched Slint too; the spike code itself is gone.
+
 `demo.slint` covers the acceptance cases: animated gradient + hard-edged stripes behind the panels,
 a moving disc under a static panel, two overlapping panels, square corners, a `0px` control, a
 partly offscreen panel, and a live blur-radius slider.
@@ -117,9 +121,31 @@ rebase: the demo renders identically and the five lowering tests still pass.
 | 10 | 2× scale factor | **pass** | `SLINT_SCALE_FACTOR=2`, 1816×1279 physical, blur reach scales with DPI |
 | 11 | `backdrop-blur` on a non-Rectangle | **pass** | `error: The backdrop-blur property is only supported on Rectangle elements right now`, with source span, exit 255, no panic |
 | 12 | Software renderer | **pass** | `SoftwareRenderer` builds and runs; panels render as flat unblurred tint, no crash. Skia's *software surface* (`winit-skia-software`), which does use partial rendering, renders the blur correctly |
-| 13 | Existing test suite | see below | |
+| 13 | Existing test suite | **pass (scoped)** | see below |
 | 14 | Blur inside `Opacity` / cached `Layer` | **documented** | both render with no blur at all — plain tint, stripes stay sharp. No crash, no garbage, no black panel; it degrades rather than corrupting |
 | 15 | Frame cost | **measured** | see below |
+
+### 13 — test suites
+
+| Suite | Result |
+| --- | --- |
+| `cargo test -p i-slint-compiler` | 296 unit + 1 `consistent_styles` + 1 `llr_lowering` + 2 `lower_shadows` + 2 `syntax_tests` + **5 new `lower_backdrop_blur`** — all pass, 0 failures |
+| `cargo test -p i-slint-core` | 265 pass, 0 fail |
+| `cargo test -p slint-interpreter --features internal` | 15 pass + 10 doc-tests pass |
+
+Two failures are **pre-existing at `v1.17.1`** and independent of this branch, both in files this
+branch does not touch:
+
+- `cargo test -p slint-interpreter` *without* `--features internal` cannot compile:
+  `internal/interpreter/tests.rs:46` calls `create_with_existing_window`, which is
+  `#[cfg(feature = "internal")]` at `internal/interpreter/api.rs:1141`.
+- `i-slint-core` doc-tests fail with ``could not find `live_preview` in `sp` `` at
+  `internal/core/api.rs:931/1184/1246` — feature-gated symbols used in doc examples.
+
+`cargo test --workspace` was **not run**: it pulls in the C++, Node and driver suites, which need
+toolchains beyond the scope of this change. The scoped runs above cover every crate this branch
+modifies except the Skia and software renderer crates, which have no test targets of their own and
+are covered by the visual matrix instead.
 
 ### 15 — frame cost
 
