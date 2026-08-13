@@ -1,0 +1,127 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+
+import { Slider } from "std-widgets.slint";
+
+export component Demo inherits Window {
+    title: "Backdrop blur";
+    preferred-width: 900px;
+    preferred-height: 620px;
+    background: #10141c;
+
+    // 0 -> 1, ping-ponging forever. Everything that moves is driven from this,
+    // so there is exactly one animation to reason about.
+    property <float> t: 0;
+    animate t {
+        duration: 5s;
+        iteration-count: -1;      // -1 == infinite
+        direction: alternate;
+        easing: ease-in-out;
+    }
+    init => { t = 1; }
+
+    property <length> radius: slider.value * 1px;
+
+    // ---- animated backdrop: proves the blur samples live content ----
+    Rectangle {
+        background: @linear-gradient(120deg, #ff4d6d 0%, #ffb84d 35%, #29d0c0 70%, #6a5cff 100%);
+    }
+
+    // hard-edged stripes: a truncated or mis-sampled kernel shows up instantly
+    for i in 22: Rectangle {
+        x: (i * 42px) + (root.t * 42px);
+        y: 0px;
+        width: 18px;
+        height: root.height;
+        background: #00000038;
+    }
+
+    // moving high-contrast disc: motion under a STATIC panel must show in the blur
+    Rectangle {
+        width: 150px;
+        height: 150px;
+        border-radius: 75px;
+        background: #ffffff;
+        y: 70px;
+        x: 40px + root.t * (root.width - 230px);
+    }
+
+    // ---- panel A ----
+    Rectangle {
+        x: 80px; y: 120px; width: 340px; height: 210px;
+        backdrop-blur: root.radius;
+        background: #ffffff26;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: #ffffff40;
+
+        Text {
+            text: "Panel A\nbackdrop-blur";
+            color: white;
+            font-size: 18px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- panel B: overlaps A, must blur A's composited result ----
+    Rectangle {
+        x: 320px; y: 240px; width: 340px; height: 210px;
+        backdrop-blur: root.radius;
+        background: #00000033;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: #ffffff33;
+
+        Text {
+            text: "Panel B\noverlaps A";
+            color: white;
+            font-size: 18px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- square corners: isolates rounded-rect clipping bugs ----
+    Rectangle {
+        x: 700px; y: 120px; width: 150px; height: 95px;
+        backdrop-blur: root.radius;
+        background: #ffffff1a;
+        border-radius: 0px;
+    }
+
+    // ---- control: 0px must render with NO blur and allocate no layer ----
+    Rectangle {
+        x: 700px; y: 240px; width: 150px; height: 95px;
+        backdrop-blur: 0px;
+        background: #ffffff1a;
+        border-radius: 12px;
+    }
+
+    // ---- partly offscreen: exercises the cull-list entry from §3.4 ----
+    Rectangle {
+        x: -60px; y: 400px; width: 200px; height: 120px;
+        backdrop-blur: root.radius;
+        background: #ffffff26;
+        border-radius: 16px;
+    }
+
+    // ---- live radius control ----
+    Rectangle {
+        x: 80px; y: 540px; width: 600px; height: 46px;
+        background: #00000059;
+        border-radius: 10px;
+
+        HorizontalLayout {
+            padding: 10px;
+            spacing: 14px;
+            Text {
+                text: "blur \{Math.round(slider.value)}px";
+                color: white;
+                vertical-alignment: center;
+                width: 90px;
+            }
+            slider := Slider { minimum: 0; maximum: 80; value: 24; }
+        }
+    }
+}
