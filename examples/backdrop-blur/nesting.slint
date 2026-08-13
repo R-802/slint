@@ -1,0 +1,101 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+
+// Nested-layer regression cases. Both are expected to render WITHOUT a usable
+// backdrop today: Opacity and cached layers draw into a transparent-cleared
+// offscreen surface, so the backdrop filter has no prior content to read.
+// Documented, not fixed (plan §7).
+
+export component Nesting inherits Window {
+    title: "Backdrop blur — nesting regressions";
+    preferred-width: 760px;
+    preferred-height: 420px;
+    background: @linear-gradient(120deg, #ff4d6d 0%, #ffb84d 35%, #29d0c0 70%, #6a5cff 100%);
+
+    // hard-edged stripes BEHIND the panels: a missing backdrop is then unmistakable
+    for i in 26: Rectangle {
+        x: i * 30px;
+        y: 0px;
+        width: 14px;
+        height: root.height;
+        background: #00000059;
+    }
+
+    // reference: not nested in anything — must blur
+    Rectangle {
+        x: 40px; y: 40px; width: 200px; height: 140px;
+        backdrop-blur: 24px;
+        background: #ffffff26;
+        border-radius: 16px;
+        Text { text: "reference"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+    }
+
+    // (1) blur inside an Opacity layer — the natural way to fade a panel in.
+    //     visit_opacity opens save_layer_alpha, whose prior device is transparent,
+    //     so the blur may read nothing instead of the window content.
+    Rectangle {
+        x: 270px; y: 40px; width: 200px; height: 140px;
+        opacity: 0.85;
+        Rectangle {
+            backdrop-blur: 24px;
+            background: #ffffff26;
+            border-radius: 16px;
+            Text { text: "in Opacity"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+
+    // (2) blur inside a cached layer. `cache-rendering-hint` is a reserved property
+    //     on ANY element — it routes through visit_layer -> render_layer, which draws
+    //     the subtree into a transparent-cleared offscreen surface AND caches the
+    //     snapshot, so a wrong result never self-corrects on later frames.
+    Rectangle {
+        x: 500px; y: 40px; width: 200px; height: 140px;
+        cache-rendering-hint: true;
+        Rectangle {
+            backdrop-blur: 24px;
+            background: #ffffff26;
+            border-radius: 16px;
+            Text { text: "in cached layer"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+
+    // second row: the same three cases over a black/white checker band
+    Rectangle {
+        x: 40px; y: 220px; width: 660px; height: 140px;
+        background: #000000;
+        HorizontalLayout {
+            padding: 0px;
+            for i in 12: Rectangle { background: mod(i, 2) == 0 ? #ffffff : #000000; }
+        }
+    }
+
+    Rectangle {
+        x: 60px; y: 240px; width: 180px; height: 100px;
+        backdrop-blur: 24px;
+        background: #ffffff26;
+        border-radius: 16px;
+        Text { text: "reference"; color: #ff4d6d; horizontal-alignment: center; vertical-alignment: center; }
+    }
+
+    Rectangle {
+        x: 280px; y: 240px; width: 180px; height: 100px;
+        opacity: 0.85;
+        Rectangle {
+            backdrop-blur: 24px;
+            background: #ffffff26;
+            border-radius: 16px;
+            Text { text: "in Opacity"; color: #ff4d6d; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+
+    Rectangle {
+        x: 500px; y: 240px; width: 180px; height: 100px;
+        cache-rendering-hint: true;
+        Rectangle {
+            backdrop-blur: 24px;
+            background: #ffffff26;
+            border-radius: 16px;
+            Text { text: "in cached layer"; color: #ff4d6d; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+}

@@ -33,6 +33,7 @@ mod inlining;
 mod key_bindings;
 mod lower_absolute_coordinates;
 mod lower_accessibility;
+mod lower_backdrop_blur;
 mod lower_component_container;
 pub(crate) mod lower_layout;
 mod lower_menus;
@@ -199,6 +200,8 @@ pub async fn run_passes(
         );
         visible::handle_visible(component, &global_type_registry.borrow(), diag);
         lower_shadows::lower_shadow_properties(component, &doc.local_registry, diag);
+        // After lower_shadows, so paint order is BoxShadow, BackdropBlur, Rectangle.
+        lower_backdrop_blur::lower_backdrop_blur_properties(component, &doc.local_registry, diag);
         lower_property_to_element::lower_transform_properties(
             component,
             &global_type_registry.borrow(),
