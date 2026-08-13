@@ -799,6 +799,7 @@ pub fn implicit_layout_info_call(
                         | "Opacity"
                         | "Layer"
                         | "BoxShadow"
+                        | "BackdropBlur"
                         | "Clip"
                 ) =>
             {

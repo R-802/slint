@@ -1034,6 +1034,7 @@ fn generate_rtti() -> HashMap<&'static str, Rc<ItemRTTI>> {
             rtti_for::<TextInput>(),
             rtti_for::<Clip>(),
             rtti_for::<BoxShadow>(),
+            rtti_for::<BackdropBlur>(),
             rtti_for::<Transform>(),
             rtti_for::<Opacity>(),
             rtti_for::<Layer>(),
